@@ -1,6 +1,19 @@
 import AppKit
 import Darwin
 
+struct RightClickSample {
+    let application: pid_t
+    let location: CGPoint
+    let time: TimeInterval
+
+    func formsDoubleClick(with previous: Self, interval: TimeInterval) -> Bool {
+        let elapsed = time - previous.time
+        return application == previous.application
+            && elapsed >= 0 && elapsed <= interval
+            && hypot(location.x - previous.location.x, location.y - previous.location.y) <= 8
+    }
+}
+
 // Right-clicks on the Finder desktop (or the Dock) are special: their context
 // menu opens on the first press and a second press only closes it, so a
 // double-right-click trigger must never fire there.

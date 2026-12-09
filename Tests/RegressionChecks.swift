@@ -31,6 +31,7 @@ struct RegressionChecks {
             await checkPanelSizing()
             await checkActivationTrigger()
             checkModifierTaps()
+            checkRightClickMatching()
             await checkApplicationLaunch(scratch: scratch)
             record("Pending approval is explicitly reported as not effective",
                    SMAppService.Status.requiresApproval.commandBMessage?.contains("尚未生效") == true)
@@ -214,6 +215,18 @@ struct RegressionChecks {
                "midX delta=\(panel.frame.midX - midXBefore)")
         panel.hide()
         store.apps = []
+    }
+
+    @MainActor static func checkRightClickMatching() {
+        let first = RightClickSample(application: 1, location: .zero, time: 1)
+        let nearby = RightClickSample(application: 1, location: CGPoint(x: 3, y: 4), time: 1.2)
+        let distant = RightClickSample(application: 1, location: CGPoint(x: 7, y: 7), time: 1.2)
+        let otherApp = RightClickSample(application: 2, location: .zero, time: 1.2)
+        let late = RightClickSample(application: 1, location: .zero, time: 1.6)
+        record("Nearby right clicks in the same app match", nearby.formsDoubleClick(with: first, interval: 0.5))
+        record("Distant right clicks do not match", !distant.formsDoubleClick(with: first, interval: 0.5))
+        record("Right clicks in different apps do not match", !otherApp.formsDoubleClick(with: first, interval: 0.5))
+        record("Right clicks outside the system interval do not match", !late.formsDoubleClick(with: first, interval: 0.5))
     }
 
     @MainActor static func checkActivationTrigger() async {

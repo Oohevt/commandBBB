@@ -28,8 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // Double right-click detection reuses the same toggle, timed by the
     // user's own system double-click setting.
-    private var lastRightClickAt: TimeInterval = 0
-    private var doubleClickWindow: TimeInterval { NSEvent.doubleClickInterval }
+    private var lastRightClick: RightClickSample?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         panel = LauncherPanel()
@@ -189,11 +188,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // our own windows.
         if activationModifiers.contains(.rightClick) {
             // The local variant covers right-clicks on our own panel/settings.
-            if let m = NSEvent.addGlobalMonitorForEvents(matching: .rightMouseDown, handler: { [weak self] _ in
-                self?.handleRightMouseDown()
+            if let m = NSEvent.addGlobalMonitorForEvents(matching: .rightMouseDown, handler: { [weak self] event in
+                self?.handleRightMouseDown(event)
             }) { monitors.append(m) }
             if let m = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown, handler: { [weak self] e in
-                self?.handleRightMouseDown()
+                self?.handleRightMouseDown(e)
                 return e
             }) { monitors.append(m) }
         }
@@ -235,18 +234,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         modifierDoubleTap.keyDown()
     }
 
-    private func handleRightMouseDown() {
+    private func handleRightMouseDown(_ event: NSEvent) {
         guard activationModifiers.contains(.rightClick) else { return }
         // While the panel is up, one right-click anywhere outside already
         // hides it (LauncherPanel's own monitor); counting taps here would
         // make the second click re-open it.
         if panel?.isVisible == true {
-            lastRightClickAt = 0
+            lastRightClick = nil
             return
         }
-        let now = ProcessInfo.processInfo.systemUptime
-        if now - lastRightClickAt <= doubleClickWindow {
-            lastRightClickAt = 0
+        let target = event.cgEvent?.getIntegerValueField(.eventTargetUnixProcessID) ?? 0
+        let application = event.window != nil
+            ? ProcessInfo.processInfo.processIdentifier
+            : (target > 0 ? pid_t(target) : NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        guard let application, let location = event.cgEvent?.location else {
+            lastRightClick = nil
+            return
+        }
+        let click = RightClickSample(application: application, location: location, time: event.timestamp)
+        if let previous = lastRightClick, click.formsDoubleClick(with: previous, interval: NSEvent.doubleClickInterval) {
+            lastRightClick = nil
             // A Finder/Dock context menu being up right now is exactly the
             // desktop conflict — press two only closes that menu. Sample
             // twice: the menu press one opened may be swapped for press
@@ -255,12 +262,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 hotkeyLog.log("right-click with Finder/Dock menu open, ignoring")
             } else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.activationModifiers.contains(.rightClick) else { return }
                     if DesktopMenu.isOpen() {
                         hotkeyLog.log("right-click with Finder/Dock menu open (delayed sample), ignoring")
                     } else {
                         hotkeyLog.log("double right-click -> toggle")
-                        self.panel?.toggle(onMouseScreen: true)
+                        self.panel?.show(onMouseScreen: true)
                     }
                 }
             }
@@ -268,17 +275,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // This press may itself be closing a stale desktop/Dock menu;
             // a tap that lands on a menu must never start a new chain.
             if DesktopMenu.isOpen() {
+                lastRightClick = nil
                 hotkeyLog.log("right-click lands on open Finder/Dock menu, not arming")
             } else {
                 hotkeyLog.log("right-click armed")
-                lastRightClickAt = now
+                lastRightClick = click
             }
         }
     }
     @objc private func activationHotkeyChanged() {
         activationModifiers = ActivationModifier.loadSelection()
         modifierDoubleTap.reset()
-        lastRightClickAt = 0
+        lastRightClick = nil
         teardownMonitors()
         installMonitors()
     }
